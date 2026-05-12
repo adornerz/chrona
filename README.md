@@ -56,7 +56,9 @@ curl http://localhost:3000/api/health
 **🔧 Environment variables guide:** [ENVIRONMENT_SETUP.md](./ENVIRONMENT_SETUP.md)  
 **🔐 Authentication guide:** [AUTH_IMPLEMENTATION.md](./AUTH_IMPLEMENTATION.md)  
 **📋 Queue actions guide:** [QUEUE_ACTIONS_IMPLEMENTATION.md](./QUEUE_ACTIONS_IMPLEMENTATION.md)  
-**✅ Current status:** [CURRENT_STATUS.md](./CURRENT_STATUS.md)
+**✅ Current status:** [CURRENT_STATUS.md](./CURRENT_STATUS.md)  
+**👥 Team knowledge distribution:** [TEAM_KNOWLEDGE_DISTRIBUTION.md](./TEAM_KNOWLEDGE_DISTRIBUTION.md)  
+**📇 Quick study cards:** [QUICK_STUDY_CARDS.md](./QUICK_STUDY_CARDS.md)
 
 ---
 
