@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server'
-import { detectIntent, shouldUseTools } from '@/lib/ai/intent-detector'
-import { buildAIContext, formatContextForPrompt, checkForTimeConflict } from '@/lib/ai/context-builder'
+import { buildAIContext, formatContextForPrompt, checkForTimeConflict, findNextAvailableSlot, parseHour } from '@/lib/ai/context-builder'
 import { createChatCompletion } from '@/lib/ai/openai-client'
 import { toolDefinitions, systemPrompt } from '@/lib/ai/tool-definitions'
 import { validateToolCall } from '@/lib/validators/event-validator'
-import { getUpcomingEvents, createEvent, updateEvent, deleteEvent } from '@/lib/services/events-service'
+import { getEventsAround, createEvent, updateEvent, deleteEvent, getEventById } from '@/lib/services/events-service'
 import { addToQueue, findAndMarkMatchingQueueItem } from '@/lib/services/queue-service'
+import { getUserFromRequest } from '@/lib/auth/get-user-from-request'
+import { rateLimit } from '@/lib/utils/rate-limit'
 import {
   createOrGetSession,
   storeMessage,
@@ -15,47 +16,51 @@ import {
   getUserPreferences
 } from '@/lib/services/ai-service'
 
+// Maps the tool the model chose to the intent we log in ai_actions, so the audit
+// trail stays populated now that the separate classification call is gone.
+const TOOL_INTENT = {
+  create_event: 'CREATE_EVENT',
+  update_event: 'MOVE_EVENT',
+  delete_event: 'DELETE_EVENT',
+  add_to_queue: 'ADD_TO_QUEUE'
+}
+
 export async function POST(request) {
   try {
-    const body = await request.json()
-    const { message, userId } = body
+    const auth = await getUserFromRequest(request)
+    if (!auth.success) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+    const userId = auth.userId
 
-    if (!message || !userId) {
+    const limit = rateLimit(`chat:${userId}`, { limit: 20, windowMs: 60_000 })
+    if (!limit.allowed) {
       return NextResponse.json(
-        { error: 'Missing required fields: message and userId' },
-        { status: 400 }
+        { error: 'Too many requests. Please slow down and try again shortly.' },
+        { status: 429, headers: { 'Retry-After': String(limit.retryAfterSeconds) } }
       )
+    }
+
+    const body = await request.json()
+    const { message } = body
+    if (!message || typeof message !== 'string') {
+      return NextResponse.json({ error: 'Missing required field: message' }, { status: 400 })
     }
 
     const sessionResult = await createOrGetSession(userId)
     if (!sessionResult.success) {
-      return NextResponse.json(
-        { error: 'Failed to create session', details: sessionResult.error },
-        { status: 500 }
-      )
+      return NextResponse.json({ error: 'Failed to start a session' }, { status: 500 })
     }
     const session = sessionResult.data
 
     await storeMessage(session.id, 'user', message)
 
-    const intentResult = await detectIntent(message)
-    const { intent, confidence, entities } = intentResult
-
-    console.log('Detected intent:', { intent, confidence, entities })
-
     const [eventsResult, preferencesResult] = await Promise.all([
-      getUpcomingEvents(userId, 7),
+      getEventsAround(userId, 0, 30),
       getUserPreferences(userId)
     ])
 
-    if (!eventsResult.success) {
-      return NextResponse.json(
-        { error: 'Failed to fetch events', details: eventsResult.error },
-        { status: 500 }
-      )
-    }
-
-    const events = eventsResult.data
+    const events = eventsResult.success ? eventsResult.data : []
     const preferences = preferencesResult.success ? preferencesResult.data : {}
 
     const context = buildAIContext({
@@ -66,165 +71,149 @@ export async function POST(request) {
 
     const recentMessagesResult = await getRecentMessages(session.id, 10)
     const conversationHistory = recentMessagesResult.success
-      ? recentMessagesResult.data.map(msg => ({
-          role: msg.role,
-          content: msg.content
-        }))
+      ? recentMessagesResult.data.map((msg) => ({ role: msg.role, content: msg.content }))
       : []
 
     const messages = [
-      {
-        role: 'system',
-        content: `${systemPrompt}\n\n${formatContextForPrompt(context)}`
-      },
+      { role: 'system', content: `${systemPrompt}\n\n${formatContextForPrompt(context)}` },
       ...conversationHistory,
-      {
-        role: 'user',
-        content: message
-      }
+      { role: 'user', content: message }
     ]
 
-    const useTools = shouldUseTools(intent)
-    const tools = useTools ? toolDefinitions : null
-
-    const completionResult = await createChatCompletion(messages, tools, {
+    // Single completion handles both "what does the user want" and "do it" via tool calling.
+    const completionResult = await createChatCompletion(messages, toolDefinitions, {
       model: 'gpt-4o',
       temperature: 0.7
     })
 
     if (!completionResult.success) {
-      return NextResponse.json(
-        { error: 'AI completion failed', details: completionResult.error },
-        { status: 500 }
-      )
+      return NextResponse.json({ error: 'The assistant is unavailable right now. Please try again.' }, { status: 502 })
     }
 
     const aiResponse = completionResult.data.choices[0].message
-    const assistantMessage = aiResponse.content || 'I processed your request.'
-    
+    const toolCalls = aiResponse.tool_calls || []
+    const assistantMessage = aiResponse.content || (toolCalls.length ? 'Done.' : 'I processed your request.')
+
+    // Derive the logged intent from the first tool the model picked.
+    const intent = toolCalls.length ? (TOOL_INTENT[toolCalls[0].function.name] || 'UNKNOWN') : 'QUERY_SCHEDULE'
+    const confidence = toolCalls.length ? 1 : 0.6
+
     await storeMessage(session.id, 'assistant', assistantMessage, {
       intent,
-      confidence,
-      tool_calls: aiResponse.tool_calls || []
+      tool_calls: toolCalls
     })
 
     const actionsExecuted = []
     const warnings = []
 
-    if (aiResponse.tool_calls && aiResponse.tool_calls.length > 0) {
-      for (const toolCall of aiResponse.tool_calls) {
-        const toolName = toolCall.function.name
-        const toolArgs = JSON.parse(toolCall.function.arguments)
+    for (const toolCall of toolCalls) {
+      const toolName = toolCall.function.name
+      let toolArgs
+      try {
+        toolArgs = JSON.parse(toolCall.function.arguments)
+      } catch {
+        warnings.push(`Action "${toolName}" had malformed arguments and was skipped.`)
+        continue
+      }
 
-        console.log('Tool call:', { toolName, toolArgs })
-
-        const validationResult = validateToolCall(toolName, toolArgs)
-
-        if (!validationResult.success) {
-          console.error('Validation failed:', validationResult.error)
-          
-          await logAIAction({
-            session_id: session.id,
-            user_message: message,
-            detected_intent: intent,
-            intent_confidence: confidence,
-            tool_name: toolName,
-            tool_arguments: toolArgs,
-            validation_result: validationResult,
-            status: 'validation_failed',
-            error_message: validationResult.error
-          })
-
-          warnings.push(`Action "${toolName}" was rejected: ${validationResult.error}`)
-          continue
-        }
-
-        const validatedArgs = validationResult.data
-        let executionResult
-
-        switch (toolName) {
-          case 'create_event':
-            const conflict = checkForTimeConflict(
-              validatedArgs.start_time,
-              validatedArgs.end_time,
-              context.upcoming_events
-            )
-
-            if (conflict.has_conflict) {
-              warnings.push(
-                `Note: This event conflicts with "${conflict.conflicting_event.title}"`
-              )
-            }
-
-            executionResult = await createEvent(userId, validatedArgs)
-            
-            if (executionResult.success && executionResult.data) {
-              const queueResult = await findAndMarkMatchingQueueItem(
-                userId,
-                validatedArgs.title,
-                executionResult.data.id
-              )
-              
-              if (queueResult.success && queueResult.matched) {
-                console.log('Automatically removed matching queue item:', queueResult.queueItem.title)
-              }
-            }
-            break
-
-          case 'update_event':
-            executionResult = await updateEvent(
-              userId,
-              validatedArgs.event_id,
-              validatedArgs
-            )
-            break
-
-          case 'delete_event':
-            executionResult = await deleteEvent(userId, validatedArgs.event_id)
-            break
-
-          case 'add_to_queue':
-            executionResult = await addToQueue(userId, validatedArgs)
-            break
-
-          default:
-            executionResult = {
-              success: false,
-              error: `Unknown tool: ${toolName}`
-            }
-        }
-
-        const actionLog = await logAIAction({
+      const validationResult = validateToolCall(toolName, toolArgs)
+      if (!validationResult.success) {
+        await logAIAction({
           session_id: session.id,
           user_message: message,
-          detected_intent: intent,
+          detected_intent: TOOL_INTENT[toolName] || intent,
           intent_confidence: confidence,
           tool_name: toolName,
           tool_arguments: toolArgs,
           validation_result: validationResult,
-          execution_result: executionResult,
-          status: executionResult.success ? 'success' : 'execution_failed',
-          error_message: executionResult.success ? null : executionResult.error
+          status: 'validation_failed',
+          error_message: validationResult.error
         })
+        warnings.push(`I couldn't complete "${toolName.replace(/_/g, ' ')}": ${validationResult.error}`)
+        continue
+      }
 
-        if (actionLog.success) {
-          await createActionLog(actionLog.data.id, {
-            step: 'execution',
-            status: executionResult.success ? 'success' : 'failed',
-            details: executionResult
-          })
-        }
+      const validatedArgs = validationResult.data
+      let executionResult
 
-        if (executionResult.success) {
-          actionsExecuted.push({
-            tool: toolName,
-            result: executionResult.data
-          })
-        } else {
-          warnings.push(
-            `Failed to execute "${toolName}": ${executionResult.error}`
-          )
+      switch (toolName) {
+        case 'create_event': {
+          const conflict = checkForTimeConflict(validatedArgs.start_time, validatedArgs.end_time, context.upcoming_events)
+          if (conflict.has_conflict) {
+            const suggested = findNextAvailableSlot(
+              Math.round((new Date(validatedArgs.end_time) - new Date(validatedArgs.start_time)) / 60000),
+              context.upcoming_events,
+              new Date(validatedArgs.start_time),
+              {
+                workHoursStart: parseHour(preferences.work_hours_start, 9),
+                workHoursEnd: parseHour(preferences.work_hours_end, 17)
+              }
+            )
+            executionResult = {
+              success: false,
+              error: 'conflict',
+              conflict: conflict.conflicting_event,
+              suggested_slot: suggested
+            }
+            const suggestText = suggested
+              ? ` The next free slot is ${new Date(suggested.start_time).toLocaleString()}.`
+              : ''
+            warnings.push(`"${validatedArgs.title}" overlaps "${conflict.conflicting_event.title}", so I didn't book it.${suggestText}`)
+            break
+          }
+          executionResult = await createEvent(userId, validatedArgs)
+          if (executionResult.success && executionResult.data) {
+            await findAndMarkMatchingQueueItem(userId, validatedArgs.title, executionResult.data.id)
+          }
+          break
         }
+        case 'update_event':
+          executionResult = await updateEvent(userId, validatedArgs.event_id, (({ event_id, ...rest }) => rest)(validatedArgs))
+          break
+        case 'delete_event': {
+          // Capture the event first so the UI can show what was removed.
+          const existing = await getEventById(userId, validatedArgs.event_id)
+          executionResult = await deleteEvent(userId, validatedArgs.event_id)
+          if (executionResult.success) {
+            executionResult = {
+              ...executionResult,
+              data: existing.success && existing.data ? existing.data : { id: validatedArgs.event_id }
+            }
+          }
+          break
+        }
+        case 'add_to_queue':
+          executionResult = await addToQueue(userId, validatedArgs)
+          break
+        default:
+          executionResult = { success: false, error: `Unknown tool: ${toolName}` }
+      }
+
+      const actionLog = await logAIAction({
+        session_id: session.id,
+        user_message: message,
+        detected_intent: TOOL_INTENT[toolName] || intent,
+        intent_confidence: confidence,
+        tool_name: toolName,
+        tool_arguments: toolArgs,
+        validation_result: validationResult,
+        execution_result: executionResult,
+        status: executionResult.success ? 'success' : 'execution_failed',
+        error_message: executionResult.success ? null : executionResult.error
+      })
+
+      if (actionLog.success) {
+        await createActionLog(actionLog.data.id, {
+          step: 'execution',
+          status: executionResult.success ? 'success' : 'failed',
+          details: executionResult
+        })
+      }
+
+      if (executionResult.success) {
+        actionsExecuted.push({ tool: toolName, result: executionResult.data })
+      } else if (executionResult.error !== 'conflict') {
+        warnings.push(`I couldn't complete "${toolName.replace(/_/g, ' ')}".`)
       }
     }
 
@@ -232,20 +221,12 @@ export async function POST(request) {
       message: assistantMessage,
       actions_executed: actionsExecuted,
       warnings: warnings.length > 0 ? warnings : undefined,
-      debug: {
-        intent,
-        confidence,
-        session_id: session.id
-      }
+      debug: { intent, confidence, session_id: session.id }
     })
   } catch (error) {
     console.error('Unexpected error in chat API:', error)
     return NextResponse.json(
-      {
-        error: 'Internal server error',
-        message: 'An unexpected error occurred. Please try again.',
-        details: error.message
-      },
+      { error: 'An unexpected error occurred. Please try again.' },
       { status: 500 }
     )
   }

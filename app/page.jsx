@@ -1,233 +1,289 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react"
-import { Button } from "@/components/ui/button"
+import { useState, useEffect, useRef, useCallback } from "react"
+import { motion } from "framer-motion"
 import { NavHeader } from "@/components/layout/nav-header"
 import { MessageBubble } from "@/components/chat/message-bubble"
 import { ChatInput } from "@/components/chat/chat-input"
 import { ProtectedRoute } from "@/components/auth/protected-route"
 import { useUser } from "@/lib/hooks/use-user"
-import { Clock, AlertCircle, CheckCircle2 } from "lucide-react"
+import { useVoiceCapture } from "@/lib/hooks/use-voice-capture"
+import { useSpeechSynthesis } from "@/lib/hooks/use-speech-synthesis"
+import { apiFetch } from "@/lib/api/fetch"
+import { Clock, AlertCircle } from "lucide-react"
 
-const initialMessage = {
-  id: 1,
+const greeting = {
+  id: "greeting",
   type: "assistant",
-  content: "Hi! I'm Chrona, your AI scheduling assistant. I can help you schedule meetings, manage your calendar, and keep track of tasks. Try saying something like 'Schedule lunch tomorrow at 1pm' or 'What's on my schedule this week?'",
-  timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  content:
+    "Hi! I'm Chrona, your AI scheduling assistant. I can help you schedule meetings, manage your calendar, and keep track of tasks. Try saying something like 'Schedule lunch tomorrow at 1pm' or 'What's on my schedule this week?'",
+  timestamp: ""
+}
+
+function nowLabel() {
+  return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
 }
 
 export default function HomePage() {
-  const { userId, isLoading: isUserLoading } = useUser()
-  const [messages, setMessages] = useState([initialMessage])
+  const { userId } = useUser()
+  const [messages, setMessages] = useState([greeting])
   const [inputValue, setInputValue] = useState("")
-  const [isListening, setIsListening] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
+  const [isTranscribing, setIsTranscribing] = useState(false)
   const [error, setError] = useState(null)
+  const [conversationMode, setConversationMode] = useState(false)
   const messagesEndRef = useRef(null)
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })
-  }
+  const conversationModeRef = useRef(false)
+  const sendingRef = useRef(false)
+  const userIdRef = useRef(userId)
+  useEffect(() => {
+    userIdRef.current = userId
+  }, [userId])
 
+  const startTurnRef = useRef(() => {})
+
+  const { speak, cancel: cancelSpeech, unlock, isSupported: ttsSupported } = useSpeechSynthesis({
+    onEnd: () => {
+      if (conversationModeRef.current) startTurnRef.current()
+    }
+  })
+
+  const sendMessage = useCallback(
+    async (rawText) => {
+      const text = (rawText ?? "").trim()
+      if (!text || sendingRef.current || !userIdRef.current) return
+
+      sendingRef.current = true
+      setMessages((prev) => [...prev, { id: Date.now(), type: "user", content: text, timestamp: nowLabel() }])
+      setInputValue("")
+      setIsLoading(true)
+      setError(null)
+
+      try {
+        const response = await apiFetch("/api/chat", { method: "POST", body: JSON.stringify({ message: text }) })
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.error || "Failed to get response")
+
+        const replyText = data.message || "I processed your request."
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            type: "assistant",
+            content: replyText,
+            timestamp: nowLabel(),
+            metadata: {
+              intent: data.debug?.intent,
+              actions: data.actions_executed || [],
+              warnings: data.warnings || []
+            }
+          }
+        ])
+
+        if ((data.actions_executed || []).length > 0) {
+          window.dispatchEvent(new Event("chrona-refresh"))
+        }
+
+        if (conversationModeRef.current) {
+          if (ttsSupported) speak(replyText) // mic reopens on TTS end
+          else startTurnRef.current()
+        }
+      } catch (err) {
+        console.error("Chat error:", err)
+        setError(err.message)
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now() + 1,
+            type: "assistant",
+            content: `I'm sorry, I encountered an error: ${err.message}. Please try again.`,
+            timestamp: nowLabel(),
+            isError: true
+          }
+        ])
+        if (conversationModeRef.current) startTurnRef.current()
+      } finally {
+        setIsLoading(false)
+        sendingRef.current = false
+      }
+    },
+    [speak, ttsSupported]
+  )
+
+  // Receives a recorded audio file, transcribes it server-side, then routes the
+  // text either into the input (one-shot) or straight to send (conversation).
+  const handleAudio = useCallback(
+    async (file) => {
+      if (!file) {
+        if (conversationModeRef.current && !sendingRef.current) startTurnRef.current()
+        return
+      }
+      setIsTranscribing(true)
+      try {
+        const form = new FormData()
+        form.append("audio", file)
+        const res = await apiFetch("/api/transcribe", { method: "POST", body: form })
+        const data = await res.json()
+        const text = (data.text || "").trim()
+        if (!res.ok) throw new Error(data.error || "Transcription failed")
+
+        if (text) {
+          if (conversationModeRef.current) sendMessage(text)
+          else setInputValue(text)
+        } else if (conversationModeRef.current) {
+          startTurnRef.current() // heard nothing — keep listening
+        }
+      } catch (err) {
+        console.error("Transcribe error:", err)
+        setError(err.message)
+        if (conversationModeRef.current) startTurnRef.current()
+      } finally {
+        setIsTranscribing(false)
+      }
+    },
+    [sendMessage]
+  )
+
+  const { isSupported: voiceSupported, isRecording, start: startRec, stop: stopRec } = useVoiceCapture({
+    onResult: handleAudio
+  })
+
+  useEffect(() => {
+    startTurnRef.current = () => {
+      if (conversationModeRef.current && !sendingRef.current) startRec({ autoStop: true })
+    }
+  }, [startRec])
+
+  const toggleMic = useCallback(() => {
+    if (isRecording) stopRec()
+    else startRec({ autoStop: false })
+  }, [isRecording, startRec, stopRec])
+
+  const toggleConversation = useCallback(() => {
+    setConversationMode((prev) => {
+      const next = !prev
+      conversationModeRef.current = next
+      if (next) {
+        unlock()
+        startRec({ autoStop: true })
+      } else {
+        stopRec()
+        cancelSpeech()
+      }
+      return next
+    })
+  }, [startRec, stopRec, cancelSpeech, unlock])
+
+  const scrollToBottom = () => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })
   useEffect(() => {
     scrollToBottom()
   }, [messages])
 
-  const handleSend = async () => {
-    if (!inputValue.trim() || isLoading || !userId) return
-    
-    const userMessage = {
-      id: Date.now(),
-      type: "user",
-      content: inputValue,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  // Load persisted conversation history on mount.
+  useEffect(() => {
+    if (!userId) return
+    let cancelled = false
+
+    async function loadHistory() {
+      try {
+        const res = await apiFetch("/api/chat/history")
+        if (!res.ok) return
+        const data = await res.json()
+        if (cancelled || !data.messages?.length) return
+
+        const restored = data.messages
+          .filter((m) => m.role !== "system")
+          .map((m) => ({
+            id: m.id,
+            type: m.role === "user" ? "user" : "assistant",
+            content: m.content,
+            timestamp: new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+            metadata: { intent: m.metadata?.intent }
+          }))
+        setMessages([greeting, ...restored])
+      } catch {
+        // non-fatal: fall back to the greeting only
+      }
     }
-    
-    setMessages(prev => [...prev, userMessage])
-    setInputValue("")
-    setIsLoading(true)
-    setError(null)
 
-    try {
-      const response = await fetch('/api/chat', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          message: inputValue,
-          userId: userId
-        })
-      })
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to get response')
-      }
-
-      let assistantContent = data.message || "I processed your request."
-
-      if (data.actions_executed && data.actions_executed.length > 0) {
-        const actions = data.actions_executed.map(action => {
-          const toolName = action.tool.replace(/_/g, ' ')
-          return `✓ ${toolName}`
-        }).join('\n')
-        
-        assistantContent += `\n\n${actions}`
-      }
-
-      if (data.warnings && data.warnings.length > 0) {
-        assistantContent += `\n\n⚠️ Note: ${data.warnings.join(', ')}`
-      }
-
-      const assistantMessage = {
-        id: Date.now() + 1,
-        type: "assistant",
-        content: assistantContent,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        metadata: {
-          intent: data.debug?.intent,
-          confidence: data.debug?.confidence,
-          actions: data.actions_executed
-        }
-      }
-
-      setMessages(prev => [...prev, assistantMessage])
-
-    } catch (err) {
-      console.error('Chat error:', err)
-      setError(err.message)
-      
-      const errorMessage = {
-        id: Date.now() + 1,
-        type: "assistant",
-        content: `I'm sorry, I encountered an error: ${err.message}. Please try again.`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        isError: true
-      }
-      
-      setMessages(prev => [...prev, errorMessage])
-    } finally {
-      setIsLoading(false)
+    loadHistory()
+    return () => {
+      cancelled = true
     }
-  }
+  }, [userId])
 
   const handleKeyPress = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault()
-      handleSend()
+      sendMessage(inputValue)
     }
   }
 
   return (
     <ProtectedRoute>
-      <div className="flex h-screen flex-col bg-background">
+      <div className="flex h-dvh flex-col bg-background">
         <NavHeader />
 
-      {/* Chat Messages */}
-      <div className="flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl px-4 py-8">
-          {/* Error Banner */}
-          {error && (
-            <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-900/20">
-              <div className="flex items-start gap-3">
-                <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400 mt-0.5" />
-                <div className="flex-1">
-                  <h3 className="text-sm font-medium text-red-800 dark:text-red-200">
-                    Connection Error
-                  </h3>
-                  <p className="text-sm text-red-700 dark:text-red-300 mt-1">
-                    {error}
-                  </p>
-                </div>
-                <button
-                  onClick={() => setError(null)}
-                  className="text-red-600 hover:text-red-800 dark:text-red-400"
-                >
-                  ×
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="space-y-6">
-            {messages.map((message) => (
-              <MessageBubble key={message.id} message={message} />
-            ))}
-            
-            {/* Loading indicator */}
-            {isLoading && (
-              <div className="flex gap-3">
-                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-muted">
-                  <Clock className="h-4 w-4 text-muted-foreground animate-pulse" />
-                </div>
-                <div className="flex items-center gap-1 rounded-2xl bg-muted px-4 py-2.5">
-                  <div className="h-2 w-2 rounded-full bg-muted-foreground animate-bounce" style={{ animationDelay: '0ms' }} />
-                  <div className="h-2 w-2 rounded-full bg-muted-foreground animate-bounce" style={{ animationDelay: '150ms' }} />
-                  <div className="h-2 w-2 rounded-full bg-muted-foreground animate-bounce" style={{ animationDelay: '300ms' }} />
+        <div className="flex-1 overflow-y-auto">
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.25 }}
+            className="mx-auto max-w-3xl px-4 py-8"
+          >
+            {error && (
+              <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-900/20">
+                <div className="flex items-start gap-3">
+                  <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400 mt-0.5" />
+                  <div className="flex-1">
+                    <h3 className="text-sm font-medium text-red-800 dark:text-red-200">Connection Error</h3>
+                    <p className="text-sm text-red-700 dark:text-red-300 mt-1">{error}</p>
+                  </div>
+                  <button onClick={() => setError(null)} className="text-red-600 hover:text-red-800 dark:text-red-400">
+                    ×
+                  </button>
                 </div>
               </div>
             )}
-            
-            <div ref={messagesEndRef} />
-          </div>
 
-          {/* Empty State */}
-          {messages.length === 0 && !isLoading && (
-            <div className="flex h-full flex-col items-center justify-center gap-4 py-12">
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-muted">
-                <Clock className="h-8 w-8 text-muted-foreground" />
-              </div>
-              <div className="text-center">
-                <h2 className="text-lg font-medium">Start a conversation</h2>
-                <p className="text-sm text-muted-foreground mt-1">
-                  Ask me to schedule meetings, find time slots, or manage your calendar
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2 mt-4 justify-center">
-                <Button 
-                  variant="outline" 
-                  size="sm"
-                  onClick={() => {
-                    setInputValue("Schedule a meeting tomorrow at 3pm")
-                  }}
-                >
-                  Schedule a meeting
-                </Button>
-                <Button 
-                  variant="outline" 
-                  size="sm"
-                  onClick={() => {
-                    setInputValue("Find time for lunch this week")
-                  }}
-                >
-                  Find time for lunch
-                </Button>
-                <Button 
-                  variant="outline" 
-                  size="sm"
-                  onClick={() => {
-                    setInputValue("What's on my schedule?")
-                  }}
-                >
-                  Show my week
-                </Button>
-              </div>
+            <div className="space-y-6">
+              {messages.map((message) => (
+                <MessageBubble key={message.id} message={message} />
+              ))}
+
+              {isLoading && (
+                <div className="flex gap-3">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-muted">
+                    <Clock className="h-4 w-4 text-muted-foreground animate-pulse" />
+                  </div>
+                  <div className="flex items-center gap-1 rounded-2xl bg-muted px-4 py-2.5">
+                    <div className="h-2 w-2 rounded-full bg-muted-foreground animate-bounce" style={{ animationDelay: "0ms" }} />
+                    <div className="h-2 w-2 rounded-full bg-muted-foreground animate-bounce" style={{ animationDelay: "150ms" }} />
+                    <div className="h-2 w-2 rounded-full bg-muted-foreground animate-bounce" style={{ animationDelay: "300ms" }} />
+                  </div>
+                </div>
+              )}
+
+              <div ref={messagesEndRef} />
             </div>
-          )}
+          </motion.div>
         </div>
-      </div>
 
-      <ChatInput
-        value={inputValue}
-        onChange={(e) => setInputValue(e.target.value)}
-        onSend={handleSend}
-        onKeyPress={handleKeyPress}
-        isListening={isListening}
-        onToggleListening={() => setIsListening(!isListening)}
-        disabled={isLoading}
-      />
+        <ChatInput
+          value={inputValue}
+          onChange={(e) => setInputValue(e.target.value)}
+          onSend={() => sendMessage(inputValue)}
+          onKeyPress={handleKeyPress}
+          isListening={isRecording}
+          isTranscribing={isTranscribing}
+          onToggleListening={toggleMic}
+          micSupported={voiceSupported}
+          conversationSupported={voiceSupported}
+          conversationMode={conversationMode}
+          onToggleConversation={toggleConversation}
+          disabled={isLoading}
+        />
       </div>
     </ProtectedRoute>
   )

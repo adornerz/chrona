@@ -1,315 +1,200 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { Button } from "@/components/ui/button"
+import { useState, useEffect, useCallback, useRef } from "react"
+import { motion } from "framer-motion"
+import FullCalendar from "@fullcalendar/react"
+import dayGridPlugin from "@fullcalendar/daygrid"
+import timeGridPlugin from "@fullcalendar/timegrid"
+import interactionPlugin from "@fullcalendar/interaction"
+import listPlugin from "@fullcalendar/list"
 import { NavHeader } from "@/components/layout/nav-header"
 import { ProtectedRoute } from "@/components/auth/protected-route"
+import { EventDialog } from "@/components/calendar/event-dialog"
 import { useUser } from "@/lib/hooks/use-user"
-import { ChevronLeft, ChevronRight, Loader2, AlertCircle } from "lucide-react"
+import { apiFetch } from "@/lib/api/fetch"
+import { addMinutesIso, formatNice } from "@/lib/utils/datetime"
+import { Loader2, AlertCircle, Plus } from "lucide-react"
+import { Button } from "@/components/ui/button"
 
-const weekDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-const hours = Array.from({ length: 24 }, (_, i) => i)
+const PALETTE = ["#3b82f6", "#8b5cf6", "#22c55e", "#f97316", "#ec4899", "#06b6d4", "#eab308", "#ef4444"]
 
-const eventColors = [
-  "bg-blue-500",
-  "bg-purple-500", 
-  "bg-green-500",
-  "bg-orange-500",
-  "bg-pink-500",
-  "bg-cyan-500",
-  "bg-yellow-500",
-  "bg-red-500"
-]
-
-function getColorForEvent(index) {
-  return eventColors[index % eventColors.length]
-}
-
-function getStartOfWeek(date) {
-  const d = new Date(date)
-  const day = d.getDay()
-  const diff = d.getDate() - day
-  return new Date(d.setDate(diff))
-}
-
-function formatWeekRange(weekStart) {
-  const start = new Date(weekStart)
-  const end = new Date(weekStart)
-  end.setDate(end.getDate() + 6)
-  
-  const options = { month: 'short', day: 'numeric' }
-  return `${start.toLocaleDateString('en-US', options)} - ${end.toLocaleDateString('en-US', options)}, ${start.getFullYear()}`
-}
-
-function getDayOfWeek(date, offset) {
-  const d = new Date(date)
-  d.setDate(d.getDate() + offset)
-  return d.getDate()
-}
-
-function isToday(weekStart, dayOffset) {
-  const checkDate = new Date(weekStart)
-  checkDate.setDate(checkDate.getDate() + dayOffset)
-  const today = new Date()
-  return checkDate.toDateString() === today.toDateString()
+function colorFor(id = "") {
+  let hash = 0
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0
+  return PALETTE[hash % PALETTE.length]
 }
 
 export default function SchedulePage() {
-  const { userId, isLoading: isUserLoading } = useUser()
+  const { userId } = useUser()
   const [events, setEvents] = useState([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [weekStart, setWeekStart] = useState(() => getStartOfWeek(new Date()))
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [dialogMode, setDialogMode] = useState("create")
+  const [activeEvent, setActiveEvent] = useState(null)
+  const [isMobile, setIsMobile] = useState(false)
+  const calendarRef = useRef(null)
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 767px)")
+    const apply = () => setIsMobile(mq.matches)
+    apply()
+    mq.addEventListener("change", apply)
+    return () => mq.removeEventListener("change", apply)
+  }, [])
+
+  const fetchEvents = useCallback(async () => {
+    if (!userId) return
+    setError(null)
+    try {
+      const res = await apiFetch("/api/events?days=120")
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || "Failed to fetch events")
+      setEvents(data.events || [])
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setIsLoading(false)
+    }
+  }, [userId])
 
   useEffect(() => {
     if (!userId) return
-
-    async function fetchEvents() {
-      setIsLoading(true)
-      setError(null)
-
-      try {
-        const response = await fetch(`/api/events?userId=${userId}&days=30`)
-        const data = await response.json()
-
-        if (!response.ok) {
-          throw new Error(data.error || 'Failed to fetch events')
-        }
-
-        setEvents(data.events || [])
-      } catch (err) {
-        console.error('Failed to fetch events:', err)
-        setError(err.message)
-      } finally {
-        setIsLoading(false)
-      }
-    }
-
     fetchEvents()
-
     const handleRefresh = () => fetchEvents()
-    window.addEventListener('chrona-refresh', handleRefresh)
-    return () => window.removeEventListener('chrona-refresh', handleRefresh)
-  }, [userId])
+    window.addEventListener("chrona-refresh", handleRefresh)
+    return () => window.removeEventListener("chrona-refresh", handleRefresh)
+  }, [userId, fetchEvents])
 
-  const goToPreviousWeek = () => {
-    const newStart = new Date(weekStart)
-    newStart.setDate(newStart.getDate() - 7)
-    setWeekStart(newStart)
+  const fcEvents = events.map((e) => ({
+    id: e.id,
+    title: e.title,
+    start: e.start_time,
+    end: e.end_time,
+    backgroundColor: colorFor(e.id),
+    borderColor: colorFor(e.id),
+    extendedProps: { raw: e }
+  }))
+
+  const openCreate = (start, end) => {
+    setDialogMode("create")
+    setActiveEvent(start ? { start_time: start, end_time: end } : null)
+    setDialogOpen(true)
   }
 
-  const goToNextWeek = () => {
-    const newStart = new Date(weekStart)
-    newStart.setDate(newStart.getDate() + 7)
-    setWeekStart(newStart)
+  const handleSelect = (info) => {
+    openCreate(info.start.toISOString(), info.end.toISOString())
   }
 
-  const goToToday = () => {
-    setWeekStart(getStartOfWeek(new Date()))
+  const handleEventClick = (info) => {
+    setDialogMode("edit")
+    setActiveEvent(info.event.extendedProps.raw)
+    setDialogOpen(true)
   }
 
-  const getEventsForDay = (dayOffset) => {
-    const targetDate = new Date(weekStart)
-    targetDate.setDate(targetDate.getDate() + dayOffset)
-    targetDate.setHours(0, 0, 0, 0)
-    
-    const nextDay = new Date(targetDate)
-    nextDay.setDate(nextDay.getDate() + 1)
-
-    return events.filter(event => {
-      const eventDate = new Date(event.start_time)
-      return eventDate >= targetDate && eventDate < nextDay
-    }).map((event, index) => ({
-      ...event,
-      color: getColorForEvent(index)
-    }))
-  }
-
-  const getEventPosition = (event) => {
-    const start = new Date(event.start_time)
-    const end = new Date(event.end_time)
-    
-    const startHour = start.getHours()
-    const startMinute = start.getMinutes()
-    const topOffset = (startHour - 6) * 64 + (startMinute / 60) * 64
-    
-    const duration = (end - start) / (1000 * 60)
-    const height = (duration / 60) * 64
-    
-    return { topOffset, height }
-  }
-
-  if (isUserLoading || isLoading) {
-    return (
-      <div className="flex h-screen flex-col bg-background">
-        <NavHeader />
-        <div className="flex-1 flex items-center justify-center">
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <Loader2 className="h-5 w-5 animate-spin" />
-            <span>Loading your schedule...</span>
-          </div>
-        </div>
-      </div>
-    )
+  // Drag-move or resize → persist; on conflict, revert and surface the suggestion.
+  const handleEventChange = async (info) => {
+    const { event } = info
+    const startIso = event.start.toISOString()
+    const endIso = event.end ? event.end.toISOString() : addMinutesIso(startIso, 60)
+    try {
+      const res = await apiFetch(`/api/events/${event.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ start_time: startIso, end_time: endIso })
+      })
+      const data = await res.json()
+      if (res.status === 409) {
+        info.revert()
+        setError(
+          `That overlaps “${data.conflict?.title}”.` +
+            (data.suggested_slot ? ` Next free slot: ${formatNice(data.suggested_slot.start_time)}.` : "")
+        )
+        return
+      }
+      if (!res.ok) throw new Error(data.error || "Failed to move event")
+      fetchEvents()
+    } catch (err) {
+      info.revert()
+      setError(err.message)
+    }
   }
 
   return (
     <ProtectedRoute>
-      <div className="flex h-screen flex-col bg-background">
+      <div className="flex h-dvh flex-col bg-background">
         <NavHeader />
 
-      <div className="flex-1 overflow-hidden">
-        <div className="mx-auto h-full max-w-7xl px-4 py-6">
-          {/* Error Banner */}
-          {error && (
-            <div className="mb-4 rounded-lg border border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-900/20">
-              <div className="flex items-start gap-3">
-                <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400 mt-0.5" />
-                <div className="flex-1">
-                  <h3 className="text-sm font-medium text-red-800 dark:text-red-200">
-                    Failed to load events
-                  </h3>
-                  <p className="text-sm text-red-700 dark:text-red-300 mt-1">{error}</p>
-                </div>
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25 }}
+          className="flex-1 overflow-hidden"
+        >
+          <div className="mx-auto flex h-full max-w-7xl flex-col px-4 py-6">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h1 className="text-2xl font-semibold">Schedule</h1>
+                <p className="hidden text-sm text-muted-foreground sm:block">
+                  Click a slot to add · drag to move · click an event to edit
+                </p>
               </div>
-            </div>
-          )}
-
-          {/* Week Navigation */}
-          <div className="flex items-center justify-between mb-6">
-            <div>
-              <h1 className="text-2xl font-semibold">Schedule</h1>
-              <p className="text-sm text-muted-foreground mt-1">
-                {formatWeekRange(weekStart)}
-              </p>
-            </div>
-            
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={goToToday}>
-                Today
+              <Button size="sm" className="shrink-0" onClick={() => openCreate()}>
+                <Plus className="h-4 w-4 sm:mr-1" /> <span className="hidden sm:inline">New event</span>
               </Button>
-              <div className="flex items-center gap-1">
-                <Button variant="ghost" size="icon-sm" onClick={goToPreviousWeek}>
-                  <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <Button variant="ghost" size="icon-sm" onClick={goToNextWeek}>
-                  <ChevronRight className="h-4 w-4" />
-                </Button>
-              </div>
             </div>
+
+            {error && (
+              <div className="mb-4 flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-900/20">
+                <AlertCircle className="mt-0.5 h-5 w-5 text-amber-600 dark:text-amber-400" />
+                <p className="flex-1 text-sm text-amber-800 dark:text-amber-200">{error}</p>
+                <button onClick={() => setError(null)} className="text-amber-600 hover:text-amber-800 dark:text-amber-400">×</button>
+              </div>
+            )}
+
+            {isLoading ? (
+              <div className="flex flex-1 items-center justify-center gap-2 text-muted-foreground">
+                <Loader2 className="h-5 w-5 animate-spin" /> Loading your schedule…
+              </div>
+            ) : (
+              <div className="chrona-calendar min-h-0 flex-1 rounded-xl border border-border/50 bg-card p-3">
+                <FullCalendar
+                  key={isMobile ? "mobile" : "desktop"}
+                  ref={calendarRef}
+                  plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin, listPlugin]}
+                  initialView={isMobile ? "listWeek" : "timeGridWeek"}
+                  headerToolbar={
+                    isMobile
+                      ? { left: "prev,next", center: "title", right: "listWeek,timeGridDay" }
+                      : { left: "prev,next today", center: "title", right: "dayGridMonth,timeGridWeek,timeGridDay" }
+                  }
+                  buttonText={{ today: "Today", month: "Month", week: "Week", day: "Day", list: "Agenda" }}
+                  events={fcEvents}
+                  height="100%"
+                  selectable
+                  selectMirror
+                  editable
+                  nowIndicator
+                  dayMaxEvents
+                  slotMinTime="06:00:00"
+                  slotMaxTime="23:00:00"
+                  scrollTime="08:00:00"
+                  select={handleSelect}
+                  eventClick={handleEventClick}
+                  eventDrop={handleEventChange}
+                  eventResize={handleEventChange}
+                />
+              </div>
+            )}
           </div>
+        </motion.div>
 
-          {/* Empty State */}
-          {!isLoading && events.length === 0 && (
-            <div className="flex flex-col items-center justify-center py-16 text-center">
-              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-muted mb-4">
-                <AlertCircle className="h-8 w-8 text-muted-foreground" />
-              </div>
-              <h2 className="text-lg font-medium">No events scheduled</h2>
-              <p className="text-sm text-muted-foreground mt-1 max-w-sm">
-                Start by chatting with Chrona to schedule your first event!
-              </p>
-            </div>
-          )}
-
-          {/* Calendar Grid */}
-          {events.length > 0 && (
-            <div className="rounded-lg border border-border/50 bg-card overflow-hidden">
-              {/* Days Header */}
-              <div className="grid grid-cols-8 border-b border-border/50 bg-muted/30">
-                <div className="p-3 text-xs font-medium text-muted-foreground">Time</div>
-                {weekDays.map((day, idx) => {
-                  const dayDate = getDayOfWeek(weekStart, idx)
-                  const isTodayDay = isToday(weekStart, idx)
-                  
-                  return (
-                    <div
-                      key={day}
-                      className={`p-3 text-center ${isTodayDay ? 'bg-primary/5' : ''}`}
-                    >
-                      <div className="text-xs font-medium text-muted-foreground">{day}</div>
-                      <div className={`text-lg font-semibold mt-1 ${isTodayDay ? 'text-primary' : ''}`}>
-                        {dayDate}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-
-              {/* Time Grid */}
-              <div className="overflow-y-auto max-h-[calc(100vh-16rem)]">
-                <div className="grid grid-cols-8">
-                  {/* Hours Column */}
-                  <div className="border-r border-border/50">
-                    {hours.filter(h => h >= 6 && h <= 22).map(hour => (
-                      <div key={hour} className="h-16 border-b border-border/50 px-2 py-1">
-                        <span className="text-xs text-muted-foreground">
-                          {hour.toString().padStart(2, '0')}:00
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Day Columns */}
-                  {weekDays.map((day, dayIdx) => {
-                    const dayEvents = getEventsForDay(dayIdx)
-                    const isTodayDay = isToday(weekStart, dayIdx)
-                    
-                    return (
-                      <div 
-                        key={day} 
-                        className={`relative border-r border-border/50 last:border-r-0 ${isTodayDay ? 'bg-muted/10' : ''}`}
-                      >
-                        {hours.filter(h => h >= 6 && h <= 22).map(hour => (
-                          <div
-                            key={`${day}-${hour}`}
-                            className="h-16 border-b border-border/50 hover:bg-muted/30 transition-colors"
-                          />
-                        ))}
-
-                        {/* Events for this day */}
-                        {dayEvents.length > 0 && (
-                          <div className="absolute inset-0 pointer-events-none">
-                            {dayEvents.map((event) => {
-                              const { topOffset, height } = getEventPosition(event)
-                              
-                              if (topOffset < 0 || topOffset > (17 * 64)) return null
-                              
-                              return (
-                                <div
-                                  key={event.id}
-                                  className={`absolute left-1 right-1 rounded-md p-2 pointer-events-auto cursor-pointer ${event.color} text-white text-xs overflow-hidden shadow-sm hover:shadow-md transition-shadow`}
-                                  style={{
-                                    top: `${topOffset}px`,
-                                    height: `${Math.max(height - 4, 32)}px`,
-                                  }}
-                                  title={`${event.title}\n${new Date(event.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} - ${new Date(event.end_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
-                                >
-                                  <div className="font-medium truncate">{event.title}</div>
-                                  <div className="text-white/80 text-[10px] mt-0.5">
-                                    {new Date(event.start_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                  </div>
-                                </div>
-                              )
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Event Count */}
-          {events.length > 0 && (
-            <div className="mt-4 text-center text-sm text-muted-foreground">
-              {events.length} event{events.length !== 1 ? 's' : ''} in the next 30 days
-            </div>
-          )}
-        </div>
-      </div>
+        <EventDialog
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+          mode={dialogMode}
+          event={activeEvent}
+          onSaved={fetchEvents}
+        />
       </div>
     </ProtectedRoute>
   )

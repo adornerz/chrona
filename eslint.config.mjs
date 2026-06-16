@@ -13,6 +13,14 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
   ]),
+  {
+    rules: {
+      // Fires on idiomatic patterns we rely on (mount-gating for hydration,
+      // syncing form state when a dialog opens, browser feature detection).
+      // Keep it visible as a warning rather than a hard error.
+      "react-hooks/set-state-in-effect": "warn",
+    },
+  },
 ]);
 
 export default eslintConfig;

@@ -1,18 +1,17 @@
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase/client'
+import { getUserFromRequest } from '@/lib/auth/get-user-from-request'
 
 export async function GET(request) {
   try {
-    const { searchParams } = new URL(request.url)
-    const userId = searchParams.get('userId')
-    const days = parseInt(searchParams.get('days') || '7')
-
-    if (!userId) {
-      return NextResponse.json(
-        { error: 'userId parameter is required' },
-        { status: 400 }
-      )
+    const auth = await getUserFromRequest(request)
+    if (!auth.success) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
+    const userId = auth.userId
+
+    const { searchParams } = new URL(request.url)
+    const days = parseInt(searchParams.get('days') || '7')
 
     const startDate = new Date()
     startDate.setDate(startDate.getDate() - days)
@@ -119,9 +118,6 @@ export async function GET(request) {
 
   } catch (error) {
     console.error('Analytics error:', error)
-    return NextResponse.json(
-      { error: 'Failed to fetch analytics', details: error.message },
-      { status: 500 }
-    )
+    return NextResponse.json({ error: 'Failed to fetch analytics' }, { status: 500 })
   }
 }

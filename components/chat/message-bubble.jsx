@@ -1,56 +1,65 @@
+"use client"
+
+import { motion } from "framer-motion"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { AlertCircle, CheckCircle2, Info } from "lucide-react"
+import { Info } from "lucide-react"
+import { ActionCard, WarningCard } from "@/components/chat/action-card"
 
 export function MessageBubble({ message }) {
   const isUser = message.type === "user"
   const isError = message.isError
+  const actions = message.metadata?.actions || []
+  const warnings = message.metadata?.warnings || []
 
   return (
-    <div className={`flex gap-3 ${isUser ? 'flex-row-reverse' : 'flex-row'}`}>
+    <motion.div
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ type: "spring", stiffness: 380, damping: 30 }}
+      className={`flex gap-3 ${isUser ? 'flex-row-reverse' : 'flex-row'}`}
+    >
       <Avatar size="sm">
         <AvatarFallback className={isError ? 'bg-red-100 text-red-600 dark:bg-red-900/20 dark:text-red-400' : ''}>
           {isUser ? 'U' : 'C'}
         </AvatarFallback>
       </Avatar>
-      
-      <div className={`flex flex-col gap-1 max-w-[75%] ${isUser ? 'items-end' : 'items-start'}`}>
-        <div
-          className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-line ${
-            isUser
-              ? 'bg-primary text-primary-foreground'
-              : isError
-              ? 'bg-red-50 text-red-900 border border-red-200 dark:bg-red-900/20 dark:text-red-100 dark:border-red-800'
-              : 'bg-muted'
-          }`}
-        >
-          {message.content}
-        </div>
-        
+
+      <div className={`flex flex-col gap-2 max-w-[80%] ${isUser ? 'items-end' : 'items-start'}`}>
+        {message.content && (
+          <div
+            className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-line ${
+              isUser
+                ? 'bg-primary text-primary-foreground'
+                : isError
+                ? 'bg-red-50 text-red-900 border border-red-200 dark:bg-red-900/20 dark:text-red-100 dark:border-red-800'
+                : 'bg-muted'
+            }`}
+          >
+            {message.content}
+          </div>
+        )}
+
+        {(actions.length > 0 || warnings.length > 0) && (
+          <div className="flex w-full max-w-sm flex-col gap-2">
+            {actions.map((action, i) => (
+              <ActionCard key={`a-${i}`} action={action} />
+            ))}
+            {warnings.map((warning, i) => (
+              <WarningCard key={`w-${i}`} text={warning} />
+            ))}
+          </div>
+        )}
+
         <div className="flex items-center gap-2 px-2">
-          <span className="text-xs text-muted-foreground">
-            {message.timestamp}
-          </span>
-          
+          <span className="text-xs text-muted-foreground">{message.timestamp}</span>
           {message.metadata?.intent && (
             <span className="text-xs text-muted-foreground flex items-center gap-1">
               <Info className="h-3 w-3" />
               {message.metadata.intent}
-              {message.metadata.confidence && (
-                <span className="opacity-70">
-                  ({Math.round(message.metadata.confidence * 100)}%)
-                </span>
-              )}
-            </span>
-          )}
-          
-          {message.metadata?.actions && message.metadata.actions.length > 0 && (
-            <span className="text-xs text-green-600 dark:text-green-400 flex items-center gap-1">
-              <CheckCircle2 className="h-3 w-3" />
-              {message.metadata.actions.length} action{message.metadata.actions.length !== 1 ? 's' : ''}
             </span>
           )}
         </div>
       </div>
-    </div>
+    </motion.div>
   )
 }

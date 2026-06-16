@@ -113,7 +113,9 @@ CREATE TABLE IF NOT EXISTS user_preferences (
 CREATE INDEX idx_user_preferences_user ON user_preferences(user_id);
 
 -- Row Level Security (RLS) Policies
--- Note: These are examples. Adjust based on your auth setup.
+-- Defense-in-depth: the API derives the user from a verified token and writes
+-- with the service role (which bypasses RLS), but these policies protect any
+-- direct access via the anon key (e.g. from the browser client).
 
 ALTER TABLE events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ai_sessions ENABLE ROW LEVEL SECURITY;
@@ -123,28 +125,46 @@ ALTER TABLE ai_action_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE queue_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE user_preferences ENABLE ROW LEVEL SECURITY;
 
--- Example policies (assuming auth.uid() returns the user's ID)
--- You'll need to adjust these based on your actual auth setup
+-- Tables that own a user_id column: full owner access.
+CREATE POLICY "Owner full access to events"
+  ON events FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
--- Events policies
-CREATE POLICY "Users can view their own events" 
-  ON events FOR SELECT 
-  USING (auth.uid() = user_id);
+CREATE POLICY "Owner full access to queue_items"
+  ON queue_items FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
-CREATE POLICY "Users can create their own events" 
-  ON events FOR INSERT 
-  WITH CHECK (auth.uid() = user_id);
+CREATE POLICY "Owner full access to user_preferences"
+  ON user_preferences FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
-CREATE POLICY "Users can update their own events" 
-  ON events FOR UPDATE 
-  USING (auth.uid() = user_id);
+CREATE POLICY "Owner full access to ai_sessions"
+  ON ai_sessions FOR ALL
+  USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
-CREATE POLICY "Users can delete their own events" 
-  ON events FOR DELETE 
-  USING (auth.uid() = user_id);
+-- Child tables: access is gated through ownership of the parent row.
+CREATE POLICY "Owner access to ai_messages via session"
+  ON ai_messages FOR ALL
+  USING (EXISTS (SELECT 1 FROM ai_sessions s WHERE s.id = ai_messages.session_id AND s.user_id = auth.uid()))
+  WITH CHECK (EXISTS (SELECT 1 FROM ai_sessions s WHERE s.id = ai_messages.session_id AND s.user_id = auth.uid()));
 
--- Similar patterns for other tables...
--- Add policies for ai_sessions, ai_messages, queue_items, user_preferences
+CREATE POLICY "Owner access to ai_actions via session"
+  ON ai_actions FOR ALL
+  USING (EXISTS (SELECT 1 FROM ai_sessions s WHERE s.id = ai_actions.session_id AND s.user_id = auth.uid()))
+  WITH CHECK (EXISTS (SELECT 1 FROM ai_sessions s WHERE s.id = ai_actions.session_id AND s.user_id = auth.uid()));
+
+CREATE POLICY "Owner access to ai_action_logs via action"
+  ON ai_action_logs FOR ALL
+  USING (EXISTS (
+    SELECT 1 FROM ai_actions a
+    JOIN ai_sessions s ON s.id = a.session_id
+    WHERE a.id = ai_action_logs.action_id AND s.user_id = auth.uid()
+  ))
+  WITH CHECK (EXISTS (
+    SELECT 1 FROM ai_actions a
+    JOIN ai_sessions s ON s.id = a.session_id
+    WHERE a.id = ai_action_logs.action_id AND s.user_id = auth.uid()
+  ));
 
 -- Functions for automatic timestamp updates
 CREATE OR REPLACE FUNCTION update_updated_at_column()

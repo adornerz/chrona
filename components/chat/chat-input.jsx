@@ -1,14 +1,21 @@
+"use client"
+
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Mic, Send } from "lucide-react"
+import { Mic, Send, AudioLines, Loader2 } from "lucide-react"
 
-export function ChatInput({ 
-  value, 
-  onChange, 
-  onSend, 
+export function ChatInput({
+  value,
+  onChange,
+  onSend,
   onKeyPress,
   isListening,
+  isTranscribing = false,
   onToggleListening,
+  micSupported = false,
+  conversationSupported = false,
+  conversationMode = false,
+  onToggleConversation,
   disabled = false
 }) {
   return (
@@ -20,22 +27,46 @@ export function ChatInput({
               value={value}
               onChange={onChange}
               onKeyPress={onKeyPress}
-              placeholder="Ask Chrona anything..."
+              placeholder={
+                conversationMode
+                  ? "Conversation mode — just speak…"
+                  : isTranscribing
+                  ? "Transcribing…"
+                  : isListening
+                  ? "Recording…"
+                  : "Ask Chrona anything..."
+              }
               className="h-11 pr-12 resize-none"
-              disabled={disabled}
+              disabled={disabled || conversationMode}
             />
           </div>
-          
+
+          {conversationSupported && (
+            <Button
+              variant={conversationMode ? "default" : "outline"}
+              size="icon"
+              className={`h-11 w-11 ${conversationMode ? "animate-pulse" : ""}`}
+              onClick={onToggleConversation}
+              title={conversationMode ? "Exit hands-free conversation" : "Start hands-free conversation"}
+            >
+              <AudioLines className="h-4 w-4" />
+            </Button>
+          )}
+
+          {micSupported && !conversationMode && (
             <Button
               variant={isListening ? "default" : "outline"}
               size="icon"
-              className="h-11 w-11"
+              className={`h-11 w-11 ${isListening ? "animate-pulse" : ""}`}
               onClick={onToggleListening}
-              disabled={disabled}
+              disabled={disabled || isTranscribing}
+              title={isListening ? "Stop recording" : "Speak"}
             >
-              <Mic className="h-4 w-4" />
+              {isTranscribing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mic className="h-4 w-4" />}
             </Button>
-            
+          )}
+
+          {!conversationMode && (
             <Button
               size="icon"
               className="h-11 w-11"
@@ -44,8 +75,9 @@ export function ChatInput({
             >
               <Send className="h-4 w-4" />
             </Button>
+          )}
         </div>
-        
+
         <p className="text-xs text-muted-foreground mt-2 text-center">
           Chrona can make mistakes. Verify important information.
         </p>

@@ -130,3 +130,77 @@
     @apply font-sans;
     }
 }
+
+/* FullCalendar theming mapped to the app's design tokens (light + dark). */
+.chrona-calendar {
+  --fc-border-color: var(--border);
+  --fc-page-bg-color: var(--card);
+  --fc-neutral-bg-color: color-mix(in oklch, var(--muted) 60%, transparent);
+  --fc-today-bg-color: color-mix(in oklch, var(--primary) 8%, transparent);
+  --fc-now-indicator-color: var(--destructive);
+  --fc-event-text-color: #fff;
+}
+.chrona-calendar .fc {
+  height: 100%;
+  font-size: 0.85rem;
+}
+.chrona-calendar .fc .fc-toolbar-title {
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.chrona-calendar .fc .fc-col-header-cell-cushion,
+.chrona-calendar .fc .fc-daygrid-day-number,
+.chrona-calendar .fc .fc-timegrid-slot-label-cushion {
+  color: var(--muted-foreground);
+  text-decoration: none;
+}
+.chrona-calendar .fc .fc-button {
+  background: var(--secondary);
+  border: 1px solid var(--border);
+  color: var(--secondary-foreground);
+  text-transform: capitalize;
+  font-weight: 500;
+  box-shadow: none;
+}
+.chrona-calendar .fc .fc-button:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.chrona-calendar .fc .fc-button-primary:not(:disabled).fc-button-active,
+.chrona-calendar .fc .fc-button-primary:not(:disabled):active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
+}
+.chrona-calendar .fc .fc-event {
+  border-radius: 6px;
+  border: none;
+  padding: 1px 4px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.chrona-calendar .fc .fc-list-event:hover td {
+  background: var(--accent);
+}
+.chrona-calendar .fc .fc-list-day-cushion {
+  background: var(--muted);
+}
+
+/* Compact toolbar on small screens so the title + buttons fit. */
+@media (max-width: 767px) {
+  .chrona-calendar { padding: 0.5rem; }
+  .chrona-calendar .fc .fc-toolbar.fc-header-toolbar {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 0.75rem;
+  }
+  .chrona-calendar .fc .fc-toolbar-title { font-size: 0.95rem; }
+  .chrona-calendar .fc .fc-button { padding: 0.25rem 0.5rem; font-size: 0.8rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}
