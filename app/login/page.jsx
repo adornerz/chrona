@@ -4,8 +4,9 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
-import { Clock, Loader2, AlertCircle } from "lucide-react"
+import { Loader2, AlertCircle } from "lucide-react"
 import Link from "next/link"
+import Image from "next/image"
 import { useRouter } from "next/navigation"
 import { signIn, signInWithProvider } from "@/lib/services/auth-service"
 import { ThemeToggle } from "@/components/theme-toggle"
@@ -63,9 +64,14 @@ export default function LoginPage() {
       <div className="w-full max-w-md">
         {/* Logo */}
         <div className="flex flex-col items-center mb-8">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-primary-foreground mb-4">
-            <Clock className="h-6 w-6" />
-          </div>
+          <Image
+            src="/logo.png"
+            alt="Chrona"
+            width={48}
+            height={48}
+            priority
+            className="h-12 w-12 rounded-xl object-contain mb-4"
+          />
           <h1 className="text-2xl font-semibold">Welcome to Chrona</h1>
           <p className="text-sm text-muted-foreground mt-1">
             Your AI scheduling assistant

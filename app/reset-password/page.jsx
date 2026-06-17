@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
-import { Clock, Loader2, AlertCircle } from "lucide-react"
+import { Loader2, AlertCircle } from "lucide-react"
+import Image from "next/image"
 import { updatePassword } from "@/lib/services/auth-service"
 import { ThemeToggle } from "@/components/theme-toggle"
 
@@ -44,9 +45,14 @@ export default function ResetPasswordPage() {
       </div>
       <div className="w-full max-w-md">
         <div className="mb-8 flex flex-col items-center">
-          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-            <Clock className="h-6 w-6" />
-          </div>
+          <Image
+            src="/logo.png"
+            alt="Chrona"
+            width={48}
+            height={48}
+            priority
+            className="mb-4 h-12 w-12 rounded-xl object-contain"
+          />
           <h1 className="text-2xl font-semibold">Set a new password</h1>
         </div>
 

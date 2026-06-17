@@ -15,6 +15,10 @@ const fontMono = Geist_Mono({
 export const metadata = {
   title: "Chrona - AI Scheduling Assistant",
   description: "Manage your schedule through conversation",
+  icons: {
+    icon: "/logo.png",
+    apple: "/logo.png",
+  },
 }
 
 export const viewport = {

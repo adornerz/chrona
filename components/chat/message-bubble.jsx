@@ -1,7 +1,7 @@
 "use client"
 
 import { motion } from "framer-motion"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"
 import { Info } from "lucide-react"
 import { ActionCard, WarningCard } from "@/components/chat/action-card"
 
@@ -19,6 +19,7 @@ export function MessageBubble({ message }) {
       className={`flex gap-3 ${isUser ? 'flex-row-reverse' : 'flex-row'}`}
     >
       <Avatar size="sm">
+        {!isUser && !isError && <AvatarImage src="/logo.png" alt="Chrona" />}
         <AvatarFallback className={isError ? 'bg-red-100 text-red-600 dark:bg-red-900/20 dark:text-red-400' : ''}>
           {isUser ? 'U' : 'C'}
         </AvatarFallback>

@@ -7,6 +7,7 @@ import { getEventsAround, createEvent, updateEvent, deleteEvent, getEventById } 
 import { addToQueue, findAndMarkMatchingQueueItem } from '@/lib/services/queue-service'
 import { getUserFromRequest } from '@/lib/auth/get-user-from-request'
 import { rateLimit } from '@/lib/utils/rate-limit'
+import { zonedTimeToUtc } from '@/lib/utils/datetime'
 import {
   createOrGetSession,
   storeMessage,
@@ -46,6 +47,10 @@ export async function POST(request) {
     if (!message || typeof message !== 'string') {
       return NextResponse.json({ error: 'Missing required field: message' }, { status: 400 })
     }
+    // The client sends its real IANA timezone so we can convert the model's
+    // local wall-clock times to UTC deterministically (instead of trusting the
+    // model to do timezone math). Falls back to the stored preference, then UTC.
+    const requestTimezone = typeof body.timezone === 'string' && body.timezone ? body.timezone : null
 
     const sessionResult = await createOrGetSession(userId)
     if (!sessionResult.success) {
@@ -62,10 +67,11 @@ export async function POST(request) {
 
     const events = eventsResult.success ? eventsResult.data : []
     const preferences = preferencesResult.success ? preferencesResult.data : {}
+    const userTimezone = requestTimezone || preferences.timezone || 'UTC'
 
     const context = buildAIContext({
       events,
-      userTimezone: preferences.timezone || 'UTC',
+      userTimezone,
       userPreferences: preferences
     })
 
@@ -114,6 +120,15 @@ export async function POST(request) {
       } catch {
         warnings.push(`Action "${toolName}" had malformed arguments and was skipped.`)
         continue
+      }
+
+      // The model emits local wall-clock times in the user's timezone; convert
+      // each to a UTC instant here so storage and display stay consistent.
+      for (const field of ['start_time', 'end_time', 'suggested_time']) {
+        if (typeof toolArgs[field] === 'string' && toolArgs[field]) {
+          const utc = zonedTimeToUtc(toolArgs[field], userTimezone)
+          if (utc) toolArgs[field] = utc
+        }
       }
 
       const validationResult = validateToolCall(toolName, toolArgs)

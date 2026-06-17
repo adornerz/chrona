@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getUserFromRequest } from '@/lib/auth/get-user-from-request'
-import { createOrGetSession, getRecentMessages } from '@/lib/services/ai-service'
+import { createOrGetSession, getRecentMessages, clearActiveSessions } from '@/lib/services/ai-service'
 
 export async function GET(request) {
   try {
@@ -29,6 +29,25 @@ export async function GET(request) {
     })
   } catch (error) {
     console.error('Chat history error:', error)
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
+  }
+}
+
+export async function DELETE(request) {
+  try {
+    const auth = await getUserFromRequest(request)
+    if (!auth.success) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    const result = await clearActiveSessions(auth.userId)
+    if (!result.success) {
+      return NextResponse.json({ error: 'Failed to clear chat' }, { status: 500 })
+    }
+
+    return NextResponse.json({ success: true })
+  } catch (error) {
+    console.error('Clear chat error:', error)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }

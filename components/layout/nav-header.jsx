@@ -3,8 +3,9 @@
 import { useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { Button } from "@/components/ui/button"
-import { Calendar, Clock, Menu, LogOut, X } from "lucide-react"
+import { Calendar, Menu, LogOut, X } from "lucide-react"
 import Link from "next/link"
+import Image from "next/image"
 import { usePathname } from "next/navigation"
 import { useAuth } from "@/lib/contexts/auth-context"
 import { ThemeToggle } from "@/components/theme-toggle"
@@ -27,12 +28,17 @@ export function NavHeader() {
     <header className="border-b border-border/50 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4">
         <div className="flex items-center gap-2">
-          <Link href="/">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-opacity hover:opacity-90">
-              <Clock className="h-4 w-4" />
-            </div>
+          <Link href="/" className="flex items-center gap-2">
+            <Image
+              src="/logo.png"
+              alt="Chrona"
+              width={32}
+              height={32}
+              priority
+              className="h-8 w-8 rounded-lg object-contain transition-opacity hover:opacity-90"
+            />
+            <span className="font-semibold">Chrona</span>
           </Link>
-          <span className="font-semibold">Chrona</span>
         </div>
 
         <nav className="hidden items-center gap-1 md:flex">

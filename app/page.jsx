@@ -10,7 +10,9 @@ import { useUser } from "@/lib/hooks/use-user"
 import { useVoiceCapture } from "@/lib/hooks/use-voice-capture"
 import { useSpeechSynthesis } from "@/lib/hooks/use-speech-synthesis"
 import { apiFetch } from "@/lib/api/fetch"
-import { Clock, AlertCircle } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { AlertCircle, Trash2 } from "lucide-react"
+import Image from "next/image"
 
 const greeting = {
   id: "greeting",
@@ -61,7 +63,8 @@ export default function HomePage() {
       setError(null)
 
       try {
-        const response = await apiFetch("/api/chat", { method: "POST", body: JSON.stringify({ message: text }) })
+        const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone
+        const response = await apiFetch("/api/chat", { method: "POST", body: JSON.stringify({ message: text, timezone }) })
         const data = await response.json()
         if (!response.ok) throw new Error(data.error || "Failed to get response")
 
@@ -175,6 +178,29 @@ export default function HomePage() {
     })
   }, [startRec, stopRec, cancelSpeech, unlock])
 
+  const clearChat = useCallback(async () => {
+    if (sendingRef.current) return
+    if (!window.confirm("Clear this conversation? This can't be undone.")) return
+
+    // Tear down any in-flight voice/speech so nothing reopens the mic mid-clear.
+    if (conversationModeRef.current) {
+      conversationModeRef.current = false
+      setConversationMode(false)
+      stopRec()
+      cancelSpeech()
+    }
+
+    setMessages([greeting])
+    setError(null)
+
+    try {
+      await apiFetch("/api/chat/history", { method: "DELETE" })
+    } catch (err) {
+      console.error("Clear chat error:", err)
+      setError("Couldn't clear the conversation on the server. It may reappear on reload.")
+    }
+  }, [stopRec, cancelSpeech])
+
   const scrollToBottom = () => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })
   useEffect(() => {
     scrollToBottom()
@@ -226,6 +252,21 @@ export default function HomePage() {
         <NavHeader />
 
         <div className="flex-1 overflow-y-auto">
+          {messages.length > 1 && (
+            <div className="sticky top-0 z-10 flex justify-end border-b border-border/50 bg-background/80 px-4 py-2 backdrop-blur">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={clearChat}
+                disabled={isLoading}
+                className="text-muted-foreground hover:text-destructive"
+                title="Clear this conversation"
+              >
+                <Trash2 className="mr-2 h-4 w-4" />
+                Clear chat
+              </Button>
+            </div>
+          )}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -254,9 +295,13 @@ export default function HomePage() {
 
               {isLoading && (
                 <div className="flex gap-3">
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-muted">
-                    <Clock className="h-4 w-4 text-muted-foreground animate-pulse" />
-                  </div>
+                  <Image
+                    src="/logo.png"
+                    alt="Chrona"
+                    width={32}
+                    height={32}
+                    className="h-8 w-8 rounded-full object-cover animate-pulse"
+                  />
                   <div className="flex items-center gap-1 rounded-2xl bg-muted px-4 py-2.5">
                     <div className="h-2 w-2 rounded-full bg-muted-foreground animate-bounce" style={{ animationDelay: "0ms" }} />
                     <div className="h-2 w-2 rounded-full bg-muted-foreground animate-bounce" style={{ animationDelay: "150ms" }} />
