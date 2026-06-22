@@ -4,6 +4,7 @@ import { motion } from "framer-motion"
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"
 import { Info } from "lucide-react"
 import { ActionCard, WarningCard } from "@/components/chat/action-card"
+import { MarkdownMessage } from "@/components/chat/markdown-message"
 
 export function MessageBubble({ message }) {
   const isUser = message.type === "user"
@@ -28,15 +29,15 @@ export function MessageBubble({ message }) {
       <div className={`flex flex-col gap-2 max-w-[80%] ${isUser ? 'items-end' : 'items-start'}`}>
         {message.content && (
           <div
-            className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-line ${
+            className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
               isUser
-                ? 'bg-primary text-primary-foreground'
+                ? 'bg-primary text-primary-foreground whitespace-pre-line'
                 : isError
-                ? 'bg-red-50 text-red-900 border border-red-200 dark:bg-red-900/20 dark:text-red-100 dark:border-red-800'
+                ? 'whitespace-pre-line border border-red-200 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-900/20 dark:text-red-100'
                 : 'bg-muted'
             }`}
           >
-            {message.content}
+            {isUser || isError ? message.content : <MarkdownMessage content={message.content} />}
           </div>
         )}
 

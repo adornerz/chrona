@@ -10,6 +10,7 @@ import { useUser } from "@/lib/hooks/use-user"
 import { useVoiceCapture } from "@/lib/hooks/use-voice-capture"
 import { useSpeechSynthesis } from "@/lib/hooks/use-speech-synthesis"
 import { apiFetch } from "@/lib/api/fetch"
+import { stripMarkdown } from "@/lib/utils/markdown"
 import { Button } from "@/components/ui/button"
 import { AlertCircle, Trash2 } from "lucide-react"
 import Image from "next/image"
@@ -89,7 +90,8 @@ export default function HomePage() {
         }
 
         if (conversationModeRef.current) {
-          if (ttsSupported) speak(replyText) // mic reopens on TTS end
+          // Strip markdown so TTS speaks the words, not the syntax (e.g. "**").
+          if (ttsSupported) speak(stripMarkdown(replyText)) // mic reopens on TTS end
           else startTurnRef.current()
         }
       } catch (err) {
@@ -225,7 +227,11 @@ export default function HomePage() {
             type: m.role === "user" ? "user" : "assistant",
             content: m.content,
             timestamp: new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            metadata: { intent: m.metadata?.intent }
+            metadata: {
+              intent: m.metadata?.intent,
+              actions: m.metadata?.actions || [],
+              warnings: m.metadata?.warnings || []
+            }
           }))
         setMessages([greeting, ...restored])
       } catch {

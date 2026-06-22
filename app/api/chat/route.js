@@ -104,11 +104,6 @@ export async function POST(request) {
     const intent = toolCalls.length ? (TOOL_INTENT[toolCalls[0].function.name] || 'UNKNOWN') : 'QUERY_SCHEDULE'
     const confidence = toolCalls.length ? 1 : 0.6
 
-    await storeMessage(session.id, 'assistant', assistantMessage, {
-      intent,
-      tool_calls: toolCalls
-    })
-
     const actionsExecuted = []
     const warnings = []
 
@@ -231,6 +226,16 @@ export async function POST(request) {
         warnings.push(`I couldn't complete "${toolName.replace(/_/g, ' ')}".`)
       }
     }
+
+    // Persist the assistant turn AFTER executing tools so the action cards and
+    // warnings are stored alongside the message. This is what lets the cards
+    // reappear when the conversation is reloaded from history.
+    await storeMessage(session.id, 'assistant', assistantMessage, {
+      intent,
+      tool_calls: toolCalls,
+      actions: actionsExecuted,
+      warnings
+    })
 
     return NextResponse.json({
       message: assistantMessage,
